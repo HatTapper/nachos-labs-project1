@@ -6,3 +6,17 @@
 nachos
 core
 .vscode
+*.coff
+nachos-3.4/code/bin/coff2noff
+nachos-3.4/code/test/create
+nachos-3.4/code/test/execfail
+nachos-3.4/code/test/exectest
+nachos-3.4/code/test/exit
+nachos-3.4/code/test/exit3
+nachos-3.4/code/test/forkexec
+nachos-3.4/code/test/forkloop
+nachos-3.4/code/test/forkreturn
+nachos-3.4/code/test/forktest
+nachos-3.4/code/test/jointest
+nachos-3.4/code/test/killself
+nachos-3.4/code/test/threeproc
