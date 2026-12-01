@@ -23,6 +23,8 @@
 //	memory, and jump to it.
 //----------------------------------------------------------------------
 
+extern int liveProcesses;
+
 void StartProcess(char *filename)
 {
     OpenFile *executable = fileSystem->Open(filename);
@@ -59,6 +61,8 @@ void StartProcess(char *filename)
     pcb->thread = currentThread;
     space->pcb = pcb;
     currentThread->space = space;
+
+    liveProcesses = 1;
 
     delete executable; // close file
 

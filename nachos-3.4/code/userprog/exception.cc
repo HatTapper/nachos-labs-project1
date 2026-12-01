@@ -26,6 +26,7 @@
 #include "syscall.h"
 #include "system.h"
 #include "logger.h"
+#include "synchconsole.h"
 
 //----------------------------------------------------------------------
 // ExceptionHandler
@@ -50,6 +51,8 @@
 //	are in machine.h.
 //----------------------------------------------------------------------
 
+int liveProcesses = 0;
+
 void doExit(int status)
 {
     // no context switch during cleanup
@@ -71,6 +74,12 @@ void doExit(int status)
 
     // Delete address space only after use is completed
     delete currentThread->space;
+
+    // end execution of the machine once all processes are complete
+    if (--liveProcesses == 0)
+    {
+        interrupt->Halt();
+    }
 
     // Finish current thread only after all the cleanup is done
     // because currentThread marks itself to be destroyed (by a different thread)
@@ -137,6 +146,8 @@ int doFork(int functionAddr)
 
     int childPid = childPcb->pid;
     Logger::LogFork(parentPcb->pid, functionAddr, childSpace->GetNumPages());
+
+    liveProcesses++;
 
     // let the child go
     childThread->Fork(childFunction, 0);
@@ -259,6 +270,10 @@ int doKill(int pid)
 
     Logger::LogKill(currentThread->space->pcb->pid, pid, true);
 
+    // can't be set to 0 here, since another process is always calling kill
+    // on another, self kills route through doExit
+    liveProcesses--;
+
     // 5. return 0 for success!
     interrupt->SetLevel(oldLevel);
     return 0;
@@ -315,6 +330,63 @@ void doCreate(char *fileName)
     fileSystem->Create(fileName, 0);
 }
 
+int doWrite(int bufAddr, int size, int id)
+{
+    if (size <= 0 || id != ConsoleOutput)
+    {
+        return -1;
+    }
+
+    AddrSpace *space = currentThread->space;
+    if (bufAddr < 0 ||
+        (unsigned int)(bufAddr + size) > space->GetNumPages() * PageSize)
+    {
+        return -1; // bad buffer must not crash the kernel
+    }
+
+    for (int i = 0; i < size; i++)
+    {
+        char ch;
+        unsigned int physicalAddr = space->Translate(bufAddr + i);
+        bcopy(&(machine->mainMemory[physicalAddr]), &ch, 1);
+
+        synchConsole->PutChar(ch);
+    }
+
+    return size;
+}
+
+int doRead(int bufAddr, int size, int id)
+{
+    if (size <= 0 || id != ConsoleInput)
+    {
+        return -1;
+    }
+
+    AddrSpace *space = currentThread->space;
+    if (bufAddr < 0 || (unsigned int)(bufAddr + size) > space->GetNumPages() * PageSize)
+    {
+        return -1; // can't let a bad buffer nuke the kernel
+    }
+
+    // forward declare since we're returning bytes read
+    int i;
+    for (i = 0; i < size; i++)
+    {
+        char ch = synchConsole->GetChar();
+        unsigned int physicalAddr = space->Translate(bufAddr + i);
+        bcopy(&ch, &(machine->mainMemory[physicalAddr]), 1);
+
+        if (ch == '\n')
+        {
+            i++;
+            break; // stops at end of line
+        }
+    }
+
+    return i;
+}
+
 // given a SC define, returns the stringified name
 static const char *getSyscallName(int type)
 {
@@ -336,6 +408,10 @@ static const char *getSyscallName(int type)
         return "Join";
     case SC_Kill:
         return "Kill";
+    case SC_Write:
+        return "Write";
+    case SC_Read:
+        return "Read";
     default:
         return NULL;
     }
@@ -415,6 +491,22 @@ void ExceptionHandler(ExceptionType which)
     {
         char *fileName = readString(machine->ReadRegister(4));
         doCreate(fileName);
+        incrementPC();
+        break;
+    }
+
+    case SC_Write:
+    {
+        doWrite(machine->ReadRegister(4), machine->ReadRegister(5), machine->ReadRegister(6));
+        incrementPC();
+        break;
+    }
+
+    case SC_Read:
+    {
+        machine->WriteRegister(2, doRead(machine->ReadRegister(4),
+                                         machine->ReadRegister(5),
+                                         machine->ReadRegister(6)));
         incrementPC();
         break;
     }
