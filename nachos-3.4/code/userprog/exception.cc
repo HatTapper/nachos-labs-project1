@@ -63,6 +63,7 @@ void doExit(int status)
     Logger::LogExit(currentThread->space->pcb->pid, status);
 
     pcb->exitStatus = status;
+    pcb->CloseAllFiles();
     // Delete exited children and set parent null for non-exited ones
     pcb->DeleteExitedChildrenSetParentNull();
 
@@ -257,6 +258,7 @@ int doKill(int pid)
     // pcb->thread is the target thread
     Thread *target = pcb->thread;
     pcb->exitStatus = -1;
+    pcb->CloseAllFiles();
     pcb->DeleteExitedChildrenSetParentNull();
     pcb->exited = true;
     if (pcb->parent == NULL)
@@ -326,7 +328,6 @@ char *readString(int virtualAddr)
 
 void doCreate(char *fileName)
 {
-    printf("Syscall Call: [%d] invoked Create.\n", currentThread->space->pcb->pid);
     fileSystem->Create(fileName, 0);
 }
 
@@ -412,9 +413,37 @@ static const char *getSyscallName(int type)
         return "Write";
     case SC_Read:
         return "Read";
+    case SC_Open:
+        return "Open";
+    case SC_Close:
+        return "Close";
     default:
         return NULL;
     }
+}
+
+int doOpen(char *name)
+{
+    OpenFile *f = fileSystem->Open(name);
+    delete[] name;
+
+    if (f == NULL)
+    {
+        return -1;
+    }
+
+    int fd = currentThread->space->pcb->AddFile(f);
+    if (fd == -1)
+    {
+        delete f;
+    }
+
+    return fd;
+}
+
+int doClose(int fd)
+{
+    return currentThread->space->pcb->RemoveFile(fd);
 }
 
 void ExceptionHandler(ExceptionType which)
@@ -491,6 +520,8 @@ void ExceptionHandler(ExceptionType which)
     {
         char *fileName = readString(machine->ReadRegister(4));
         doCreate(fileName);
+        delete[] fileName;
+
         incrementPC();
         break;
     }
@@ -507,6 +538,21 @@ void ExceptionHandler(ExceptionType which)
         machine->WriteRegister(2, doRead(machine->ReadRegister(4),
                                          machine->ReadRegister(5),
                                          machine->ReadRegister(6)));
+        incrementPC();
+        break;
+    }
+
+    case SC_Open:
+    {
+        char *name = readString(machine->ReadRegister(4));
+        machine->WriteRegister(2, doOpen(name));
+        incrementPC();
+        break;
+    }
+
+    case SC_Close:
+    {
+        machine->WriteRegister(2, doClose(machine->ReadRegister(4)));
         incrementPC();
         break;
     }

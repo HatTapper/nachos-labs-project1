@@ -35,7 +35,7 @@ CPP = gcc -m32 -E
 INCDIR =-I../userprog -I../threads
 CFLAGS = -G 0 -c $(INCDIR)
 
-all: create exit halt shell matmult sort exit3 exectest forktest jointest killself hello readtest
+all: create exit halt shell matmult sort exit3 exectest forktest jointest killself hello readtest filetest
 
 start.o: start.s ../userprog/syscall.h
 	$(CPP) $(CPPFLAGS) start.c > strt.s
@@ -95,6 +95,12 @@ readtest.o: readtest.c
 readtest: readtest.o start.o
 	$(LD) $(LDFLAGS) start.o readtest.o -o readtest.coff
 	../bin/coff2noff readtest.coff readtest
+
+filetest.o: filetest.c
+	$(CC) $(CFLAGS) -c filetest.c
+filetest: filetest.o start.o
+	$(LD) $(LDFLAGS) start.o filetest.o -o filetest.coff
+	../bin/coff2noff filetest.coff filetest
 
 exectest.o: exectest.c
 	$(CC) $(CFLAGS) -c exectest.c
