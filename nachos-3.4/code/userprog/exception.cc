@@ -51,7 +51,20 @@
 //	are in machine.h.
 //----------------------------------------------------------------------
 
+// tracks the total amount of living processes in the operating system at any given time
+// set to one on startup, once it hits 0 it halts the system
 int liveProcesses = 0;
+
+static bool bufferInBounds(AddrSpace *space, int bufAddr, int size)
+{
+    int limit = (int)(space->GetNumPages() * PageSize);
+
+    bool startOk = bufAddr >= 0;
+    bool sizeOk = size > 0 && size <= limit;
+    bool endOk = sizeOk && bufAddr <= limit - size; // avoids overflow in bufAddr + size
+
+    return startOk && sizeOk && endOk;
+}
 
 void doExit(int status)
 {
@@ -333,59 +346,87 @@ void doCreate(char *fileName)
 
 int doWrite(int bufAddr, int size, int id)
 {
-    if (size <= 0 || id != ConsoleOutput)
+    AddrSpace *space = currentThread->space;
+
+    if (id < 0 || id == ConsoleInput || !bufferInBounds(space, bufAddr, size))
     {
         return -1;
     }
 
-    AddrSpace *space = currentThread->space;
-    if (bufAddr < 0 ||
-        (unsigned int)(bufAddr + size) > space->GetNumPages() * PageSize)
+    // stdout path
+    if (id == ConsoleOutput)
     {
-        return -1; // bad buffer must not crash the kernel
+        for (int i = 0; i < size; i++)
+        {
+            char ch;
+            bcopy(&(machine->mainMemory[space->Translate(bufAddr + i)]), &ch, 1);
+            synchConsole->PutChar(ch);
+        }
+        return size;
     }
 
+    // filesystem path
+    OpenFile *f = space->pcb->GetFile(id);
+    if (f == NULL)
+    {
+        return -1;
+    }
+
+    char *kbuf = new char[size];
     for (int i = 0; i < size; i++)
     {
-        char ch;
-        unsigned int physicalAddr = space->Translate(bufAddr + i);
-        bcopy(&(machine->mainMemory[physicalAddr]), &ch, 1);
-
-        synchConsole->PutChar(ch);
+        bcopy(&(machine->mainMemory[space->Translate(bufAddr + i)]), &kbuf[i], 1);
     }
 
-    return size;
+    int n = f->Write(kbuf, size);
+    delete[] kbuf;
+
+    return n;
 }
 
 int doRead(int bufAddr, int size, int id)
 {
-    if (size <= 0 || id != ConsoleInput)
+    AddrSpace *space = currentThread->space;
+
+    if (id < 0 || id == ConsoleOutput || !bufferInBounds(space, bufAddr, size))
     {
         return -1;
     }
 
-    AddrSpace *space = currentThread->space;
-    if (bufAddr < 0 || (unsigned int)(bufAddr + size) > space->GetNumPages() * PageSize)
+    // stdin path
+    if (id == ConsoleInput)
     {
-        return -1; // can't let a bad buffer nuke the kernel
-    }
-
-    // forward declare since we're returning bytes read
-    int i;
-    for (i = 0; i < size; i++)
-    {
-        char ch = synchConsole->GetChar();
-        unsigned int physicalAddr = space->Translate(bufAddr + i);
-        bcopy(&ch, &(machine->mainMemory[physicalAddr]), 1);
-
-        if (ch == '\n')
+        int i;
+        for (i = 0; i < size; i++)
         {
-            i++;
-            break; // stops at end of line
+            char ch = synchConsole->GetChar();
+            bcopy(&ch, &(machine->mainMemory[space->Translate(bufAddr + i)]), 1);
+
+            if (ch == '\n')
+            {
+                i++;
+                break; // stops at end of line
+            }
         }
+        return i;
     }
 
-    return i;
+    // filesystem path
+    OpenFile *f = space->pcb->GetFile(id);
+    if (f == NULL)
+    {
+        return -1;
+    }
+
+    char *kbuf = new char[size];
+    int n = f->Read(kbuf, size); // 0 at end of file
+    for (int i = 0; i < n; i++)
+    {
+        bcopy(&kbuf[i], &(machine->mainMemory[space->Translate(bufAddr + i)]), 1);
+    }
+    delete[] kbuf;
+
+    return n;
 }
 
 // given a SC define, returns the stringified name
@@ -528,7 +569,7 @@ void ExceptionHandler(ExceptionType which)
 
     case SC_Write:
     {
-        doWrite(machine->ReadRegister(4), machine->ReadRegister(5), machine->ReadRegister(6));
+        machine->WriteRegister(2, doWrite(machine->ReadRegister(4), machine->ReadRegister(5), machine->ReadRegister(6)));
         incrementPC();
         break;
     }
