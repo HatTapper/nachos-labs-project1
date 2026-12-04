@@ -74,7 +74,7 @@ int PCB::RemoveFile(int fd)
 {
     if (!fdInBounds(fd) || files[fd] == NULL)
     {
-        return NULL;
+        return -1;
     }
 
     delete files[fd];
