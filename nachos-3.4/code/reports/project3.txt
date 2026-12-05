@@ -1,0 +1,102 @@
+COP4610 PROJECT 3 REPORT
+
+Group: Nachos Group 5
+Group Members: Aidan Myles, Clarissa Cruz, Cyntia Bidopia Salt
+
+________________________________________________________________________
+
+Overview
+	
+We successfully implemented several syscalls related to the Nachos filesystem. This includes Open, Read, Write, and Close. All uses of these syscalls are logged into the console by name and the process id that invoked them. Additionally, we extended the filesystem to handle console input and output alongside standard file operations.
+
+________________________________________________________________________
+Design
+
+SynchConsole: 
+
+Wraps a Console, two semaphores (readAvail, writeDone), plus read and write locks. Since the exception handler can only pass a single int as an argument, we smuggle the SynchConsole through it so the semaphores can be correctly triggered when Console schedules its read available and write done states. A global synchConsole instance is created in initialize().
+
+Per-process file table:
+We decided to store the file tables for a process within the PCB for that process. We also decided that a process is allotted up to 16 open files at once, with the first two slots reserved for the console. We also added member functions AddFile, GetFile, RemoveFile, and CloseAllFiles
+
+AddFile attempts to find an available file descriptor in the PCB’s file table, returning the free index if one is found, else -1.
+
+
+GetFile returns the OpenFile pointer stored at the provided fd in that PCB, if one exists. Returns NULL or an OpenFile.
+
+RemoveFile deletes the OpenFile at fd if one exists, returning NULL if an invalid fd is provided or 0 on success.
+
+CloseAllFiles is used when closing a PCB, deleting all files in its file table
+
+Open:
+
+Searches the PCB’s file table for an available slot, stores the file in the first open slot in the PCB, and then returns the fd or -1 if the file does not exist or the table is full.
+
+Close:
+
+Deletes the OpenFile and frees the slot, returning -1 for a bad fd, closed fd, or the console’s fds. Returns on success.
+
+Read:
+
+If the fd relates to the console input, it keeps consuming input until the next newline. The buffer only stores up to the newline or size bytes, whichever comes first. If the fd relates to a file, Read attempts to grab the file from the pcb, returning -1 otherwise. If found, it will read until EOF or size bytes are read, whichever comes first. In any failing case, -1 is returned. On success, the number of bytes read is returned.
+
+Write:
+
+If the fd relates to the console output, it outputs the buffer using the console. If the fd relates to a file, it attempts to fetch it from the pcb, returning -1 on failure. Otherwise, it writes the entire buffer into the file. In both cases, -1 is returned on failure, else the number of bytes written is returned on success.
+
+Process Lifetime Changes:
+
+Exit and Kill syscalls now call CloseAllFiles(). Nachos halts when the last process exits (liveProcesses counter), because otherwise the console device would keep the machine idling forever.
+________________________________________________________________________
+
+Running Test
+
+From code/userprog we ran:
+make depend
+make
+
+From code/test we ran (only once, to build coff2noff):
+make hello readtest filerw
+
+ Finally from code/userprog we ran the following:
+
+./nachos -x ../test/hello
+./nachos -x ../test/readtest
+./nachos -x ../test/filerw
+
+hello: Writes “hello” to the console
+
+readtest: Reads manual user input until enter is pressed and then prints it back out, up to 16 bytes
+
+filerw: Covers Open, Close, Write, and Read
+The exit status describes which tests failed, 0 means all tests passed
+1 - first Open failed
+2 - reopened file did not get fd 2 (likely due to double Close)
+3 - Read did not return the number of bytes written
+4 - Read at end of file did not return 0
+5 - Read with a bad buffer did not return -1
+6 - Read on ConsoleOutput did not return -1
+7 - Read with a bad size did not return -1
+8 - Read on a closed fd did not return -1
+9 - Open of a nonexistent file did not return -1
+	
+________________________________________________________________________
+
+Assumptions
+
+Console Read returns after a newline or size bytes, whichever comes first
+Unread typed input stays in the terminal after Nachos exits
+fds 0 and 1 are reserved for the console, and each process can hold up to 16 files
+Fork children start with an empty file table (console only)
+Exec keeps the caller’s open files since the PCB is reused
+Nachos now halts when the last user process exits
+Write’s result cannot be viewed from a user process due to syscall.h declaring it as void
+________________________________________________________________________
+
+What Doesn’t Work
+
+
+
+
+
+
